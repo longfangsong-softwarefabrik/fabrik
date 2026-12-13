@@ -2,7 +2,7 @@ import { forkName, scopedPath, type CodeRepo } from "../model/code-repo.ts";
 import { branchName } from "../model/work.ts";
 import { rm } from "node:fs/promises";
 import path from "node:path";
-import type { Config } from "../config.ts";
+import type { Paths } from "../config.ts";
 import { gh, ghJson, currentToken } from "./gh.ts";
 import { runProcess } from "./spawn.ts";
 import { logger } from "./log.ts";
@@ -87,7 +87,7 @@ export async function defaultBranch(upstream: string): Promise<string> {
 export type Worktree = { dir: string; branch: string; fork: string; base: string };
 
 export async function prepareWorktree(
-  config: Config,
+  paths: Paths,
   repo: CodeRepo,
   number: number,
   botLogin: string,
@@ -95,11 +95,11 @@ export async function prepareWorktree(
   const fork = await ensureFork(repo, botLogin);
   const base = await defaultBranch(repo.upstream);
   const branch = branchName(number);
-  const dir = scopedPath(config.paths.work, repo.upstream, String(number));
+  const dir = scopedPath(paths.work, repo.upstream, String(number));
 
   await rm(dir, { recursive: true, force: true });
 
-  await git(["clone", "--quiet", authUrl(fork), dir], config.paths.work);
+  await git(["clone", "--quiet", authUrl(fork), dir], paths.work);
   await git(["config", "user.name", botLogin], dir);
   await git(["config", "user.email", `${botLogin}@users.noreply.github.com`], dir);
   await git(["remote", "add", "upstream", `https://github.com/${repo.upstream}.git`], dir);

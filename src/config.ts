@@ -6,12 +6,9 @@ export type Paths = {
   db: string;
   logs: string;
   work: string;
-  env: string;
 };
 
 export type Config = {
-  dryRun: boolean;
-  once: boolean;
   pollIntervalMs: number;
   /** Concurrent works allowed inside one CodeRepo. */
   maxPerRepo: number;
@@ -19,21 +16,18 @@ export type Config = {
   maxGlobal: number;
   executeTimeoutMs: number;
   triageTimeoutMs: number;
-  triageModel: string | undefined;
-  botLogin: string | undefined;
-  reviewer: string | undefined;
-  /** How this Factory instance refers to itself in commits and PR bodies. */
-  botName: string;
-
-  paths: Paths;
 };
 
-export type LoadOptions = {
-  root: string;
-  dryRun: boolean;
-  once: boolean;
-  repoFilter: string | undefined;
-};
+/** Runtime filesystem layout, derived from the project root. Not user-configurable; passed explicitly where needed. */
+export function loadPaths(root: string): Paths {
+  const fabrik = path.join(root, ".fabrik");
+  return {
+    root: fabrik,
+    db: path.join(fabrik, "fabrik.db"),
+    logs: path.join(fabrik, "logs"),
+    work: path.join(fabrik, "work"),
+  };
+}
 
 const MIN_POLL_MS = 10_000;
 
@@ -48,8 +42,8 @@ function parseInterval(raw: Record<string, unknown>, key: string, fallback: numb
   return value;
 }
 
-export async function loadConfig(options: LoadOptions): Promise<Config> {
-  const raw = JSON.parse(await readFile(path.join(options.root, "config.json"), "utf8")) as Record<
+export async function loadConfig(root: string): Promise<Config> {
+  const raw = JSON.parse(await readFile(path.join(root, "config.json"), "utf8")) as Record<
     string,
     unknown
   >;
@@ -68,53 +62,11 @@ export async function loadConfig(options: LoadOptions): Promise<Config> {
   const triageTimeoutRaw = raw["triageTimeoutMs"] ?? 180_000;
   if (typeof triageTimeoutRaw !== "number" || triageTimeoutRaw < 1000) fail("triageTimeoutMs must be a number >= 1000");
 
-  const reviewerRaw = raw["reviewer"];
-  if (reviewerRaw !== undefined && typeof reviewerRaw !== "string") fail("reviewer must be a string");
-
-  const botNameRaw = raw["botName"] ?? "fabrik";
-  if (typeof botNameRaw !== "string") fail("botName must be a string");
-
-  const botLoginRaw = raw["botLogin"];
-  if (botLoginRaw !== undefined && typeof botLoginRaw !== "string") fail("botLogin must be a string");
-
-  const triageModelRaw = raw["triageModel"];
-  if (triageModelRaw !== undefined && typeof triageModelRaw !== "string") fail("triageModel must be a string");
-
-  const root = options.dryRun ? path.join(options.root, ".fabrik", "dry-run") : path.join(options.root, ".fabrik");
-
   return {
-    dryRun: options.dryRun,
-    once: options.once,
     pollIntervalMs: parseInterval(raw, "pollIntervalMs", 180_000),
     maxPerRepo: maxPerRepoRaw,
     maxGlobal: maxGlobalRaw,
     executeTimeoutMs: executeTimeoutRaw,
     triageTimeoutMs: triageTimeoutRaw,
-    triageModel: triageModelRaw,
-    botLogin: botLoginRaw,
-    reviewer: reviewerRaw,
-    botName: botNameRaw,
-
-    paths: {
-      root,
-      db: path.join(root, "fabrik.db"),
-      logs: path.join(root, "logs"),
-      work: path.join(root, "work"),
-      env: path.join(options.root, ".fabrik", ".env"),
-    },
   };
-}
-
-export async function readToken(envPath: string): Promise<string> {
-  const text = await readFile(envPath, "utf8");
-  for (const line of text.split("\n")) {
-    const trimmed = line.trim();
-    if (trimmed === "" || trimmed.startsWith("#")) continue;
-    const eq = trimmed.indexOf("=");
-    if (eq === -1) continue;
-    if (trimmed.slice(0, eq).trim() !== "TOKEN") continue;
-    const value = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, "");
-    if (value !== "") return value;
-  }
-  throw new Error(`no TOKEN= line in ${envPath}`);
 }

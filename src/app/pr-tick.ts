@@ -1,17 +1,16 @@
-import type { Config } from "../config.ts";
+import type { Config, Paths } from "../config.ts";
 import { branchName, type Work } from "../model/work.ts";
 import type { WorkRepository } from "../infra/sqlite-works.ts";
 import { forkName, scopedPath, type CodeRepo } from "../model/code-repo.ts";
 import { nextStep, type Via } from "../model/next-step.ts";
 import type { Feedback } from "../model/feedback.ts";
-import { execute } from "../execute.ts";
-import { postReplies, runReview } from "../review.ts";
-import { probePrSituation } from "./probe-pr-situation.ts";
+import { execute } from "../service/execute.ts";
+import { postReplies, runReview } from "../service/review.ts";
+import { probePrSituation } from "../service/probe-pr-situation.ts";
 import { claimSlot, releaseSlot, type ReleaseTo } from "./slots.ts";
 import { transition } from "./transition.ts";
 import { addTrailers, deleteBranch, push } from "../infra/git.ts";
-import { requestReview } from "../infra/gh.ts";
-import { loadIssueDetail } from "../triage.ts";
+import { loadIssueDetail } from "../infra/issues.ts";
 import { defaultBranch, type Worktree } from "../infra/workspace.ts";
 import { tryRunProcess } from "../infra/spawn.ts";
 import { logger } from "../infra/log.ts";
@@ -31,6 +30,7 @@ function gitHead(dir: string, args: string[] = ["rev-parse", "HEAD"]): Promise<s
  */
 export async function prTick(
   config: Config,
+  paths: Paths,
   works: WorkRepository,
   codeRepos: { get(upstream: string): CodeRepo | undefined },
   botLogin: string,
@@ -42,7 +42,7 @@ export async function prTick(
 
     let situation;
     try {
-      const probed = await probePrSituation(config, repo, work, botLogin);
+      const probed = await probePrSituation(paths, repo, work, botLogin);
       if (probed === undefined) continue; // no PR yet — should not happen for open() works, but be safe
       situation = probed;
     } catch (error) {
@@ -55,7 +55,7 @@ export async function prTick(
 
     if (step.via === undefined) {
       // Plain transition + state-inherent effects.
-      await applyTransition(config, works, work, repo, botLogin, step.to as ReleaseTo);
+      await applyTransition(paths, works, work, repo, step.to as ReleaseTo);
     } else {
       // Via-agent move: claim a slot, run the job, release into `to`.
       if (!claimSlot(config, works, work)) {
@@ -63,34 +63,30 @@ export async function prTick(
         continue;
       }
       const via = step.via;
-      launch(inFlight, () => runViaJob(config, repo, work, works, botLogin, step.to as ReleaseTo, via));
+      launch(inFlight, () => runViaJob(config, paths, repo, work, works, botLogin, step.to as ReleaseTo, via));
     }
   }
 }
 
 /** Applies a plain state transition and performs the effects inherent to the target state. */
 async function applyTransition(
-  config: Config,
+  paths: Paths,
   works: WorkRepository,
   work: Work,
   repo: CodeRepo,
-  botLogin: string,
   to: ReleaseTo,
 ): Promise<void> {
   const pr = work.pr;
 
   if (to === "done") {
     transition(works, work, "done");
-    await deleteBranch(scopedPath(config.paths.work, work.upstream, String(work.issueNumber)), branchName(work.issueNumber));
+    await deleteBranch(scopedPath(paths.work, work.upstream, String(work.issueNumber)), branchName(work.issueNumber));
     log.info("work done, branch deleted", { pr, repo: repo.upstream });
     return;
   }
 
   if (to === "waiting_for_review") {
     transition(works, work, "waiting_for_review");
-    if (config.reviewer !== undefined && pr !== undefined) {
-      await requestReview(repo, pr, config.reviewer);
-    }
     log.info("handed over to review", { pr });
     return;
   }
@@ -102,6 +98,7 @@ async function applyTransition(
 /** Runs a via-agent job (repair or answerFeedback), then releases the slot into `to`. */
 async function runViaJob(
   config: Config,
+  paths: Paths,
   repo: CodeRepo,
   work: Work,
   works: WorkRepository,
@@ -119,9 +116,9 @@ async function runViaJob(
 
   try {
     if (via.type === "repair") {
-      next = await runRepair(config, repo, work, botLogin);
+      next = await runRepair(config, paths, repo, work, botLogin);
     } else {
-      next = await runAnswerFeedback(config, repo, work, works, botLogin, via.items);
+      next = await runAnswerFeedback(config, paths, repo, work, works, botLogin, via.items);
     }
   } catch (error) {
     log.error("via job failed", { pr, via: via.type, error: (error as Error).message });
@@ -133,32 +130,40 @@ async function runViaJob(
 }
 
 /** CI repair: re-run the agent with a "CI failed" note, push if there are new commits. */
-async function runRepair(config: Config, repo: CodeRepo, work: Work, botLogin: string): Promise<"done" | "waiting_for_ci" | "waiting_for_review"> {
+async function runRepair(
+  config: Config,
+  paths: Paths,
+  repo: CodeRepo,
+  work: Work,
+  botLogin: string,
+): Promise<"done" | "waiting_for_ci" | "waiting_for_review"> {
   const branch = branchName(work.issueNumber);
   const worktree: Worktree = {
-    dir: scopedPath(config.paths.work, work.upstream, String(work.issueNumber)),
+    dir: scopedPath(paths.work, work.upstream, String(work.issueNumber)),
     branch,
     fork: forkName(repo, botLogin),
     base: await defaultBranch(repo.upstream),
   };
 
   const issue = await loadIssueDetail(repo.upstream, work.issueNumber);
-  const repaired = await execute(config, repo, work.issueNumber, issue, "", worktree, "CI failed on the pull request.");
+  const repaired = await execute(paths, config.executeTimeoutMs, repo, work.issueNumber, issue, "", worktree, "CI failed on the pull request.");
 
+  // Repair publishes whatever the worktree gained: commits left over from earlier passes are still worth pushing.
   if (repaired.commits === 0) {
     log.warn("repair produced no commits, dropping the work", { pr: work.pr });
     return "done";
   }
 
-  await addTrailers(config, worktree);
+  await addTrailers(botLogin, worktree);
   await push(worktree, branch);
-  log.info("repair pushed", { pr: work.pr, commits: repaired.commits });
+  log.info("repair pushed", { pr: work.pr });
   return "waiting_for_ci";
 }
 
 /** Answer review feedback: run the review agent, push new commits, post replies, mark handled. */
 async function runAnswerFeedback(
   config: Config,
+  paths: Paths,
   repo: CodeRepo,
   work: Work,
   works: WorkRepository,
@@ -168,7 +173,7 @@ async function runAnswerFeedback(
   const pr = work.pr;
   if (pr === undefined) return "done";
 
-  const dir = scopedPath(config.paths.work, work.upstream, String(work.issueNumber));
+  const dir = scopedPath(paths.work, work.upstream, String(work.issueNumber));
   const branch = branchName(work.issueNumber);
   let next: "waiting_for_ci" | "waiting_for_review" = "waiting_for_review";
 
@@ -187,7 +192,7 @@ async function runAnswerFeedback(
     }
   }
 
-  const outcome = await runReview(config, repo, pr, items, worktree);
+  const outcome = await runReview(paths, config.executeTimeoutMs, repo, pr, items, worktree);
   log.info("review handled", { pr, status: outcome.status, replies: outcome.replies.length });
 
   // A failed pass must not consume the feedback.
@@ -195,7 +200,7 @@ async function runAnswerFeedback(
 
   const after = await gitHead(dir);
   if (after !== undefined && after !== before) {
-    await addTrailers(config, worktree);
+    await addTrailers(botLogin, worktree);
     try {
       await push(worktree, branch);
     } catch (error) {

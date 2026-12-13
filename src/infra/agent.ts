@@ -30,11 +30,8 @@ export function runTriageAgent(
   prompt: string,
   logFile: string,
   timeoutMs: number,
-  model?: string,
 ): Promise<string> {
-  const args = ["-p", "--mode", "json", "--no-tools", "--no-session"];
-  if (model !== undefined) args.push("--model", model);
-  args.push(prompt);
+  const args = ["-p", "--mode", "json", "--no-tools", "--no-session", prompt];
 
   return new Promise((resolve, reject) => {
     runProcess("pi", args, { timeoutMs, logFile })

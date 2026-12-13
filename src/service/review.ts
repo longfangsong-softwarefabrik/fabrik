@@ -1,54 +1,15 @@
-import type { CodeRepo } from "./model/code-repo.ts";
-import { scopedPath } from "./model/code-repo.ts";
-import type { Feedback, ReviewState } from "./model/feedback.ts";
+import type { CodeRepo } from "../model/code-repo.ts";
+import { scopedPath } from "../model/code-repo.ts";
+import type { Feedback } from "../model/feedback.ts";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { extractJson, runAgent } from "./infra/agent.ts";
-import type { Config } from "./config.ts";
-import { gh, ghJson } from "./infra/gh.ts";
-import type { Worktree } from "./infra/workspace.ts";
-import { logger } from "./infra/log.ts";
+import { extractJson, runAgent } from "../infra/agent.ts";
+import type { Paths } from "../config.ts";
+import { gh, ghJson } from "../infra/gh.ts";
+import type { Worktree } from "../infra/workspace.ts";
+import { logger } from "../infra/log.ts";
 
 const log = logger("review");
-
-type RawInline = { id: number; user: { login: string }; body: string; path: string; line: number | null; created_at: string };
-type RawIssue = { id: number; user: { login: string }; body: string; created_at: string };
-type RawReview = { id: number; user: { login: string }; body: string; state: string; submitted_at: string | null };
-
-/** Translate GitHub's review vocabulary into ours at the boundary; anything else is `other`. */
-function toReviewState(state: string): ReviewState {
-  if (state === "APPROVED") return "approved";
-  if (state === "CHANGES_REQUESTED") return "changes_requested";
-  if (state === "COMMENTED") return "commented";
-  return "other";
-}
-
-export async function fetchFeedback(
-  repo: CodeRepo,
-  pr: number,
-  botLogin: string,
-): Promise<Feedback[]> {
-  const [inline, issueComments, reviews] = await Promise.all([
-    ghJson<RawInline[]>(["api", `repos/${repo.upstream}/pulls/${pr}/comments?per_page=100`]).catch(
-      () => [] as RawInline[],
-    ),
-    ghJson<RawIssue[]>(["api", `repos/${repo.upstream}/issues/${pr}/comments?per_page=100`]).catch(
-      () => [] as RawIssue[],
-    ),
-    ghJson<RawReview[]>(["api", `repos/${repo.upstream}/pulls/${pr}/reviews?per_page=100`]).catch(() => [] as RawReview[]),
-  ]);
-
-  const items: Feedback[] = [
-    // Inline coordinates are prompt-rendering metadata, not domain facts: fold them into the body here.
-    ...inline.map((item) => ({ id: item.id, kind: "inline" as const, author: item.user.login, body: `[${item.path}:${String(item.line ?? "?")}] ${item.body ?? ""}` })),
-    ...issueComments.map((item) => ({ id: item.id, kind: "issue" as const, author: item.user.login, body: item.body ?? "" })),
-    ...reviews
-      .filter((item) => item.submitted_at !== null)
-      .map((item) => ({ id: item.id, kind: "review" as const, author: item.user.login, body: item.body ?? "", reviewState: toReviewState(item.state) })),
-  ];
-
-  return items.filter((item) => item.author !== botLogin);
-}
 
 const SYSTEM = `You are responding to review feedback on a pull request you opened. Work only inside the current directory.
 
@@ -85,19 +46,20 @@ function buildPrompt(repo: CodeRepo, pr: number, feedback: Feedback[], resultPat
 export type ReviewOutcome = { status: "done" | "stuck"; summary: string; replies: { id: number; body: string }[] };
 
 export async function runReview(
-  config: Config,
+  paths: Paths,
+  executeTimeoutMs: number,
   repo: CodeRepo,
   pr: number,
   feedback: Feedback[],
   worktree: Worktree,
 ): Promise<ReviewOutcome> {
-  const resultPath = scopedPath(path.join(config.paths.root, "results"), repo.upstream, `pr-${pr}-review.json`);
+  const resultPath = scopedPath(path.join(paths.root, "results"), repo.upstream, `pr-${pr}-review.json`);
   mkdirSync(path.dirname(resultPath), { recursive: true });
-  const logFile = scopedPath(config.paths.logs, repo.upstream, `review-${pr}.jsonl`);
+  const logFile = scopedPath(paths.logs, repo.upstream, `review-${pr}.jsonl`);
   mkdirSync(path.dirname(logFile), { recursive: true });
 
   try {
-    const run = await runAgent(buildPrompt(repo, pr, feedback, resultPath), worktree.dir, logFile, config.executeTimeoutMs);
+    const run = await runAgent(buildPrompt(repo, pr, feedback, resultPath), worktree.dir, logFile, executeTimeoutMs);
     void run;
   } catch (error) {
     log.warn("review run failed", { pr, error: (error as Error).message });
@@ -147,6 +109,6 @@ export async function postReplies(
   return posted;
 }
 
-export function appendReviewLog(config: Config, pr: number, payload: unknown): void {
-  appendFileSync(path.join(config.paths.logs, "review-events.jsonl"), JSON.stringify({ at: new Date().toISOString(), pr, payload }) + "\n");
+export function appendReviewLog(paths: Paths, pr: number, payload: unknown): void {
+  appendFileSync(path.join(paths.logs, "review-events.jsonl"), JSON.stringify({ at: new Date().toISOString(), pr, payload }) + "\n");
 }

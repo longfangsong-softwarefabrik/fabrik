@@ -1,42 +1,31 @@
 import { mkdirSync } from "node:fs";
-import { loadConfig, readToken, type Config } from "./config.ts";
+import { loadConfig, loadPaths, type Config } from "./config.ts";
+import type { Paths } from "./config.ts";
 import { openDb } from "./infra/db.ts";
 import { configureLogs, logger } from "./infra/log.ts";
 
 const log = logger("main");
 import { parseArgs, runCli, type Args } from "./cli.ts";
-import { pollCodeRepo } from "./service/poll-code-repo.ts";
-import { prTick } from "./service/pr-tick.ts";
-import { dequeueTick } from "./service/pick-up-work.ts";
-import { recoverInterrupted } from "./service/recover.ts";
+import { pollCodeRepo } from "./app/poll-code-repo.ts";
+import { prTick } from "./app/pr-tick.ts";
+import { dequeueTick } from "./app/pick-up-work.ts";
+import { recoverInterrupted } from "./app/recover.ts";
 import { acquireLock, type Lock } from "./infra/lock.ts";
 import { type CodeRepo } from "./model/code-repo.ts";
 import { configureGh, ghJson } from "./infra/gh.ts";
 import { probeRepo } from "./infra/workspace.ts";
 import { CodeRepoRepository } from "./infra/sqlite-code-repos.ts";
 import { WorkRepository as Works } from "./infra/sqlite-works.ts";
-
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true },
-    );
-  });
-}
+import { sleep } from "./utils.ts";
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const root = process.cwd();
-  const config: Config = await loadConfig({ root, ...args });
-  mkdirSync(config.paths.work, { recursive: true });
+  const config: Config = await loadConfig(root);
+  const paths = loadPaths(root);
+  mkdirSync(paths.work, { recursive: true });
 
-  const db = openDb(config.paths.db);
+  const db = openDb(paths.db);
   if (args.command !== "run") {
     runCli(args, db);
     return;
@@ -52,11 +41,15 @@ async function main(): Promise<void> {
   }
   if (repos.length === 0) throw new Error("no code repo declared; use `repo add owner/name`");
 
-  configureLogs(config.paths.logs);
-  configureGh(await readToken(config.paths.env));
+  configureLogs(paths.logs);
+  const token = process.env.TOKEN;
+  if (token === undefined || token === "") {
+    throw new Error("TOKEN is not set; start with `node --env-file=.fabrik/.env src/main.ts` and a TOKEN= line in that file");
+  }
+  configureGh(token);
   let lock: Lock | undefined;
   try {
-    lock = acquireLock(config.paths.root);
+    lock = acquireLock(paths.root);
   } catch (error) {
     throw error;
   }
@@ -69,7 +62,7 @@ async function main(): Promise<void> {
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
 
-  const botLogin = config.botLogin ?? (await ghJson<{ login: string }>(["api", "user"])).login;
+  const botLogin = (await ghJson<{ login: string }>(["api", "user"])).login;
   log.info("acting as", { botLogin });
 
   const polled: CodeRepo[] = [];
@@ -80,13 +73,11 @@ async function main(): Promise<void> {
   }
   if (polled.length === 0) throw new Error("no usable repo after probing");
 
-  await recoverInterrupted(config, works, codeRepos);
+  await recoverInterrupted(works, codeRepos);
 
   log.info("started", {
-    dryRun: config.dryRun,
-    once: config.once,
     repos: polled.map((repo) => repo.upstream),
-    db: config.paths.db,
+    db: paths.db,
   });
 
   const inFlight = new Set<Promise<void>>();
@@ -100,9 +91,8 @@ async function main(): Promise<void> {
           log.error("polling failed for repo", { repo: repo.upstream, error: (error as Error).message });
         }
       }
-      await dequeueTick(config, works, codeRepos, botLogin, inFlight);
-      await prTick(config, works, codeRepos, botLogin, inFlight);
-      if (config.once) break;
+      await dequeueTick(config, paths, works, codeRepos, botLogin, inFlight);
+      await prTick(config, paths, works, codeRepos, botLogin, inFlight);
       await sleep(config.pollIntervalMs, abort.signal);
     }
   } finally {

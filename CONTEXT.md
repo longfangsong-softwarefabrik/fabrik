@@ -43,7 +43,7 @@ _Avoid_: reply（那是我们发出去的）、message
 _Avoid_: status、snapshot（那是实现词汇）
 
 **Result**:
-执行体每次开工留下的自述，只有 done 与 stuck 两种取值。
+执行体每次开工留下的自述（改了什么），只进 PR body，不参与成败判定。
 
 **Dry-run**:
 全程只落本地、不 push 不评论的运行模式。

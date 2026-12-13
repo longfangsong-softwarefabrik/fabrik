@@ -24,7 +24,7 @@ export type NextStep = { to: WorkState; via?: Via };
  * 2. The PR is over (merged, closed) or a human took the wheel → stand down for good.
  * 3. CI red → repair, as many times as it takes: no round cap.
  * 4. CI settled green — or there is no CI at all ("none" is not "not yet green",
- *    it is "there is nothing to wait for") → hand over to the reviewer.
+ *    it is "there is nothing to wait for") → hand over for review.
  * 5. Actionable feedback waiting → answer it. Noise never reaches here; the probe filters it.
  */
 export function nextStep(work: WorkState, situation: PrSituation): NextStep | null {

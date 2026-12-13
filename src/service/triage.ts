@@ -1,11 +1,11 @@
-import type { CodeRepo } from "./model/code-repo.ts";
-import { scopedPath } from "./model/code-repo.ts";
-import { mkdirSync } from "node:fs";
+import type { CodeRepo } from "../model/code-repo.ts";
+import { renderIssue, type IssueDetail } from "../model/issue.ts";
 import path from "node:path";
-import type { Config } from "./config.ts";
-import { runTriageAgent } from "./infra/agent.ts";
-import { gh, ghJson } from "./infra/gh.ts";
-import { logger } from "./infra/log.ts";
+import type { Paths } from "../config.ts";
+import { runTriageAgent } from "../infra/agent.ts";
+import { gh } from "../infra/gh.ts";
+import { loadIssueDetail } from "../infra/issues.ts";
+import { logger } from "../infra/log.ts";
 
 const log = logger("triage");
 
@@ -18,12 +18,7 @@ export type TriageOutcome = {
   fallback?: "unparseable" | "timeout" | "pi-error";
 };
 
-export type IssueDetail = { title: string; body: string; comments: string[] };
-
 const MAX_CONTEXT_CHARS = 4000;
-const MAX_BODY_CHARS = 6000;
-const MAX_COMMENTS = 20;
-const MAX_COMMENT_CHARS = 800;
 
 const SYSTEM = `You triage GitHub issues for an autonomous coding agent.
 Read the issue and decide exactly one lane.
@@ -72,36 +67,8 @@ export async function loadRepoContext(upstream: string): Promise<string> {
   return parts.length === 0 ? "(no repository documentation)" : parts.join("\n\n");
 }
 
-export async function loadIssueDetail(upstream: string, number: number): Promise<IssueDetail> {
-  const raw = await ghJson<{ title: string; body: string; comments: { body: string }[] }>(
-    ["issue", "view", String(number), "-R", upstream, "--json", "title,body,comments"],
-  );
-  return {
-    title: raw.title,
-    body: truncate(raw.body ?? "", MAX_BODY_CHARS),
-    comments: (raw.comments ?? []).slice(0, MAX_COMMENTS).map((c) => truncate(c.body ?? "", MAX_COMMENT_CHARS)),
-  };
-}
-
 function buildPrompt(repo: CodeRepo, context: string, detail: IssueDetail, number: number): string {
-  const comments =
-    detail.comments.length === 0
-      ? "(no comments)"
-      : detail.comments.map((body, index) => `--- comment ${index + 1} ---\n${body}`).join("\n");
-  return [
-    SYSTEM,
-    "",
-    `CodeRepo: ${repo.upstream}`,
-    "",
-    context,
-    "",
-    `Issue #${number}: ${detail.title}`,
-    "",
-    detail.body === "" ? "(empty body)" : detail.body,
-    "",
-    "## Comments",
-    comments,
-  ].join("\n");
+  return [SYSTEM, "", `CodeRepo: ${repo.upstream}`, "", context, "", renderIssue(number, detail)].join("\n");
 }
 
 function extractText(events: string): string {
@@ -149,19 +116,20 @@ function parseOutcome(text: string): { lane: Lane; reason: string } | undefined 
 
 
 export async function triage(
-  config: Config,
+  paths: Paths,
+  triageTimeoutMs: number,
   repo: CodeRepo,
   number: number,
   context: string,
 ): Promise<TriageOutcome> {
   const startedAt = Date.now();
-  const logFile = path.join(config.paths.logs, `triage-${number}.jsonl`);
+  const logFile = path.join(paths.logs, `triage-${number}.jsonl`);
   const detail = await loadIssueDetail(repo.upstream, number);
   const prompt = buildPrompt(repo, context, detail, number);
 
   let stdout: string;
   try {
-    stdout = await runTriageAgent(prompt, logFile, config.triageTimeoutMs, config.triageModel);
+    stdout = await runTriageAgent(prompt, logFile, triageTimeoutMs);
   } catch (error) {
     const timeout = (error as { timedOut?: boolean }).timedOut === true;
     log.warn("triage call failed", { number, timeout });

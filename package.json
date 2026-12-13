@@ -6,9 +6,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "node src/main.ts",
-    "dry": "node src/main.ts --dry-run",
-    "once": "node src/main.ts --dry-run --once",
+    "start": "node --env-file=.fabrik/.env src/main.ts",
     "check": "tsc --noEmit"
   },
   "devDependencies": {

@@ -1,4 +1,4 @@
-import type { Config } from "../config.ts";
+import type { Paths } from "../config.ts";
 import { ghJson } from "../infra/gh.ts";
 import { headCommittedAt } from "../infra/git.ts";
 import { latestRun } from "../infra/gh.ts";
@@ -8,7 +8,7 @@ import type { CiState, PrSituation, PrState } from "../model/pr-situation.ts";
 import { branchName, type Work } from "../model/work.ts";
 import { actionable } from "../model/feedback.ts";
 import type { Feedback } from "../model/feedback.ts";
-import { fetchFeedback } from "../review.ts";
+import { fetchFeedback } from "../infra/pr-feedback.ts";
 
 const log = logger("probe");
 
@@ -20,7 +20,7 @@ const log = logger("probe");
  * Returns undefined when the work has no pull request yet; the caller skips it.
  */
 export async function probePrSituation(
-  config: Config,
+  paths: Paths,
   repo: CodeRepo,
   work: Work,
   botLogin: string,
@@ -30,7 +30,7 @@ export async function probePrSituation(
 
   const [state, ci, pendingFeedback] = await Promise.all([
     probeState(repo, pr),
-    probeCi(config, repo, work, pr),
+    probeCi(paths, repo, work, pr),
     probeFeedback(work, repo, pr, botLogin),
   ]);
 
@@ -71,8 +71,8 @@ async function probeTakeover(repo: CodeRepo, pr: number, botLogin: string): Prom
 }
 
 /** The CI window is anchored at the worktree HEAD's committer date. No readable HEAD means no probe; we throw rather than model it. */
-async function probeCi(config: Config, repo: CodeRepo, work: Work, pr: number): Promise<CiState> {
-  const dir = scopedPath(config.paths.work, repo.upstream, String(work.issueNumber));
+async function probeCi(paths: Paths, repo: CodeRepo, work: Work, pr: number): Promise<CiState> {
+  const dir = scopedPath(paths.work, repo.upstream, String(work.issueNumber));
   const committedAt = await headCommittedAt(dir);
   if (committedAt === undefined) throw new Error(`worktree HEAD is unreadable at ${dir}`);
 

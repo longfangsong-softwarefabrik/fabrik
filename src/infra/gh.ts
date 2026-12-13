@@ -74,16 +74,6 @@ export function listOpenIssues(upstream: string, createdAfter: string | undefine
   return ghJson<GhIssue[]>(args);
 }
 
-export async function requestReview(repo: CodeRepo, pr: number, reviewer: string): Promise<boolean> {
-  try {
-    await gh(["api", "-X", "POST", `repos/${repo.upstream}/pulls/${pr}/requested_reviewers`, "-f", `reviewers[]=${reviewer}`]);
-    return true;
-  } catch (error) {
-    log.warn("could not request review, relying on the body mention", { pr, error: (error as Error).message.slice(0, 200) });
-    return false;
-  }
-}
-
 type WorkflowRun = { id: number; status: string; conclusion: string | null; created_at: string };
 
 export type CiPoll = { state: "none" | "pending" | "green" | "red"; detail: string };

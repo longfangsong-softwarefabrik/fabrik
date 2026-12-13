@@ -1,12 +1,13 @@
-import type { Config } from "../config.ts";
+import type { Config, Paths } from "../config.ts";
 import { type Work } from "../model/work.ts";
 import { WorkRepository } from "../infra/sqlite-works.ts";
 import { type CodeRepo } from "../model/code-repo.ts";
 import { CodeRepoRepository } from "../infra/sqlite-code-repos.ts";
 import { claimNext, releaseSlot } from "./slots.ts";
-import { execute } from "../execute.ts";
-import { createPR } from "./create-pr.ts";
-import { loadIssueDetail, loadRepoContext, triage } from "../triage.ts";
+import { execute } from "../service/execute.ts";
+import { createPR } from "../service/create-pr.ts";
+import { loadRepoContext, triage } from "../service/triage.ts";
+import { loadIssueDetail } from "../infra/issues.ts";
 import { prepareWorktree } from "../infra/workspace.ts";
 import { ghJson } from "../infra/gh.ts";
 import { logger } from "../infra/log.ts";
@@ -36,6 +37,7 @@ async function staleReason(repo: CodeRepo, number: number): Promise<string | und
 /** Claims queued works down the queue and launches one pickUp per claimed work. */
 export async function dequeueTick(
   config: Config,
+  paths: Paths,
   works: WorkRepository,
   codeRepos: CodeRepoRepository,
   botLogin: string,
@@ -50,12 +52,13 @@ export async function dequeueTick(
       continue;
     }
 
-    launch(inFlight, () => pickUp(config, repo, work, works, contexts, botLogin));
+    launch(inFlight, () => pickUp(config, paths, repo, work, works, contexts, botLogin));
   }
 }
 
 async function pickUp(
   config: Config,
+  paths: Paths,
   repo: CodeRepo,
   work: Work,
   works: WorkRepository,
@@ -77,7 +80,7 @@ async function pickUp(
       contexts.set(repo.upstream, context);
     }
 
-    const outcome = await triage(config, repo, work.issueNumber, context);
+    const outcome = await triage(paths, config.triageTimeoutMs, repo, work.issueNumber, context);
     log.info("triaged", {
       repo: repo.upstream,
       number: work.issueNumber,
@@ -89,7 +92,7 @@ async function pickUp(
 
     if (outcome.lane !== "take") return;
 
-    next = await runWork(config, repo, work, context, botLogin);
+    next = await runWork(config, paths, repo, work, context, botLogin);
   } catch (error) {
     log.error("dequeue failed", { number: work.issueNumber, error: (error as Error).message });
   } finally {
@@ -98,32 +101,26 @@ async function pickUp(
 }
 
 /** Runs one claimed work and reports where its slot goes. */
-async function runWork(config: Config, repo: CodeRepo, work: Work, context: string, botLogin: string): Promise<"done" | "waiting_for_ci"> {
+async function runWork(
+  config: Config,
+  paths: Paths,
+  repo: CodeRepo,
+  work: Work,
+  context: string,
+  botLogin: string,
+): Promise<"done" | "waiting_for_ci"> {
   try {
-    const worktree = await prepareWorktree(config, repo, work.issueNumber, botLogin);
+    const worktree = await prepareWorktree(paths, repo, work.issueNumber, botLogin);
     const detail = await loadIssueDetail(repo.upstream, work.issueNumber);
-    const execution = await execute(config, repo, work.issueNumber, detail, context, worktree);
-    log.info("execution finished", {
-      number: work.issueNumber,
-      verdict: execution.verdict,
-      commits: execution.commits,
-    });
+    const outcome = await execute(paths, config.executeTimeoutMs, repo, work.issueNumber, detail, context, worktree);
 
-    if (execution.verdict !== "done") {
-      log.info("stuck, nothing published", {
-        number: work.issueNumber,
-        reason: execution.stuckReason ?? "unknown",
-        commits: execution.commits,
-      });
+    // Done requires the process to have completed and real commits: a claimed fix with an empty diff is not a fix.
+    if (!outcome.completed || outcome.commits === 0) {
+      log.info("stuck, nothing published", { number: work.issueNumber });
       return "done";
     }
 
-    if (config.dryRun) {
-      log.info("dry-run: skipping push and pull request", { number: work.issueNumber });
-      return "done";
-    }
-
-    work.pr = await createPR(config, repo, work.issueNumber, detail.title, worktree);
+    work.pr = await createPR(paths, repo, work.issueNumber, detail.title, worktree);
     return "waiting_for_ci";
   } catch (error) {
     log.error("work failed", { number: work.issueNumber, error: (error as Error).message });

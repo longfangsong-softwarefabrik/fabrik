@@ -23,12 +23,12 @@ const CLAIMABLE: ReadonlySet<WorkState> = new Set(["queued", "waiting_for_ci", "
  * Claims a slot: on success the work becomes `editing_pr` and is persisted,
  * on capacity it changes nothing. Throws when the work was not claimable at all.
  */
-export function claimSlot(config: Config, workRepository: WorkRepository, work: Work): boolean {
+export function claimSlot(limits: Pick<Config, "maxGlobal" | "maxPerRepo">, workRepository: WorkRepository, work: Work): boolean {
   if (!CLAIMABLE.has(work.state)) throw new Error(`cannot claim a slot for a work in state ${work.state}`);
 
   const running = workRepository.byState("editing_pr");
-  if (running.length >= config.maxGlobal) return false;
-  if (running.filter((other) => other.upstream === work.upstream).length >= config.maxPerRepo) return false;
+  if (running.length >= limits.maxGlobal) return false;
+  if (running.filter((other) => other.upstream === work.upstream).length >= limits.maxPerRepo) return false;
 
   transition(workRepository, work, "editing_pr");
   return true;
@@ -38,12 +38,12 @@ export function claimSlot(config: Config, workRepository: WorkRepository, work: 
  * Claims slots down the queue until capacity runs out and returns what it got.
  * FIFO inside a repo; rotation between repos comes from `maxPerRepo`.
  */
-export function claimNext(config: Config, workRepository: WorkRepository): Work[] {
+export function claimNext(limits: Pick<Config, "maxGlobal" | "maxPerRepo">, workRepository: WorkRepository): Work[] {
   const claimed: Work[] = [];
 
   for (const work of workRepository.queued()) {
-    if (claimed.length >= config.maxGlobal) break;
-    if (!claimSlot(config, workRepository, work)) continue;
+    if (claimed.length >= limits.maxGlobal) break;
+    if (!claimSlot(limits, workRepository, work)) continue;
     claimed.push(work);
   }
 

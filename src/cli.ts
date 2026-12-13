@@ -3,23 +3,20 @@ import type { DatabaseSync } from "node:sqlite";
 import { CodeRepoRepository } from "./infra/sqlite-code-repos.ts";
 
 export type Command = "run" | "repo-add" | "repo-rm";
-export type Args = { command: Command; operand: string | undefined; dryRun: boolean; once: boolean; backfill: boolean; repoFilter: string | undefined };
+export type Args = { command: Command; operand: string | undefined; repoFilter: string | undefined };
 
 export function parseArgs(argv: string[]): Args {
-  const args: Args = { command: "run", operand: undefined, dryRun: false, once: false, backfill: false, repoFilter: undefined };
+  const args: Args = { command: "run", operand: undefined, repoFilter: undefined };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index] as string;
-    if (arg === "--dry-run") args.dryRun = true;
-    else if (arg === "--once") args.once = true;
-    else if (arg === "--backfill") args.backfill = true;
-    else if (arg === "--repo") {
+    if (arg === "--repo") {
       args.repoFilter = argv[index + 1];
       index += 1;
       if (args.repoFilter === undefined) throw new Error("--repo needs an owner/name value");
     } else if (arg === "--help" || arg === "-h") {
       process.stdout.write(
         [
-          "usage: node src/main.ts [--dry-run] [--once] [--backfill] [--repo owner/name]",
+          "usage: node src/main.ts [--repo owner/name]",
           "       node src/main.ts repo add <owner/name>",
           "       node src/main.ts repo rm <owner/name>",
           "",
