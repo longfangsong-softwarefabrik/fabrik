@@ -45,9 +45,6 @@ _Avoid_: status、snapshot（那是实现词汇）
 **Result**:
 执行体每次开工留下的自述（改了什么），只进 PR body，不参与成败判定。
 
-**Dry-run**:
-全程只落本地、不 push 不评论的运行模式。
-
 ## Relationships
 
 - 一条 **Work** 属于一个 CodeRepo，坐标是 (upstream, issue number)
