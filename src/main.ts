@@ -10,7 +10,6 @@ import { pollCodeRepo } from "./app/poll-code-repo.ts";
 import { prTick } from "./app/pr-tick.ts";
 import { dequeueTick } from "./app/pick-up-work.ts";
 import { recoverInterrupted } from "./app/recover.ts";
-import { acquireLock, type Lock } from "./infra/lock.ts";
 import { type CodeRepo } from "./model/code-repo.ts";
 import { configureGh, ghJson } from "./infra/gh.ts";
 import { probeRepo } from "./infra/workspace.ts";
@@ -47,12 +46,6 @@ async function main(): Promise<void> {
     throw new Error("TOKEN is not set; start with `node --env-file=.fabrik/.env src/main.ts` and a TOKEN= line in that file");
   }
   configureGh(token);
-  let lock: Lock | undefined;
-  try {
-    lock = acquireLock(paths.root);
-  } catch (error) {
-    throw error;
-  }
 
   const abort = new AbortController();
   const stop = (): void => {
@@ -100,7 +93,6 @@ async function main(): Promise<void> {
       log.info("waiting for in-flight work", { count: inFlight.size });
       await Promise.allSettled([...inFlight]);
     }
-    lock.release();
     log.info("stopped");
   }
 }
