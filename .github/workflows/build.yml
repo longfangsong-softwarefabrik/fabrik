@@ -13,10 +13,8 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      # fetch-depth: 0 —— 默认浅克隆按 SHA fetch，在这个私有仓库上服务端拒绝（couldn't find remote ref）；全量克隆绕开该路径
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      # v4 不支持 SHA-256 对象格式的仓库（actions/checkout#1843），v6.0.3+ 已修复；本仓库是 sha256 格式
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -31,9 +29,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@v7
 
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
