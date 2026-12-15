@@ -39,11 +39,11 @@ export async function createPR(
 
   const summary = readSummary(paths, repo.upstream, issueNumber).trim();
   const body = [
-    `🤖 Opened by **${owner}**, an automated agent. Not a human.`,
-    "",
     summary === "" ? "(no summary provided)" : summary,
     "",
     `Refs #${issueNumber}`,
+    "",
+    `🤖 Opened by **${owner}**, an automated agent.`,
   ].join("\n");
 
   const out = await gh([

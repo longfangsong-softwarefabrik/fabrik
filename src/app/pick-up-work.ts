@@ -1,13 +1,14 @@
 import type { Config, Paths } from "../config.ts";
-import { type Work } from "../model/work.ts";
+import { MAX_CLARIFICATION_ROUNDS, type Work } from "../model/work.ts";
 import { WorkRepository } from "../infra/sqlite-works.ts";
 import { type CodeRepo } from "../model/code-repo.ts";
 import { CodeRepoRepository } from "../infra/sqlite-code-repos.ts";
-import { claimNext, releaseSlot } from "./slots.ts";
+import { claimNext, releaseSlot, type ReleaseTo } from "./slots.ts";
 import { execute } from "../service/execute.ts";
 import { createPR } from "../service/create-pr.ts";
-import { loadRepoContext, triage } from "../service/triage.ts";
-import { loadIssueDetail } from "../infra/issues.ts";
+import { loadRepoContext, triage, type TriageOutcome } from "../service/triage.ts";
+import { postClarificationRequest, postTooBigReminder } from "../service/clarification.ts";
+import { listIssueComments, loadIssueDetail } from "../infra/issues.ts";
 import { prepareWorktree } from "../infra/workspace.ts";
 import { ghJson } from "../infra/gh.ts";
 import { logger } from "../infra/log.ts";
@@ -16,7 +17,7 @@ import { launch } from "./in-flight.ts";
 const log = logger("pick-up");
 
 /** Things that can happen to a queued issue while it waits. */
-async function staleReason(repo: CodeRepo, number: number): Promise<string | undefined> {
+export async function staleReason(repo: CodeRepo, number: number): Promise<string | undefined> {
   try {
     const issue = await ghJson<{ state: string; assignees: { login: string }[] }>(
       ["api", `repos/${repo.upstream}/issues/${number}`, "--jq", '{state, assignees: [.assignees[].login]}'],
@@ -65,7 +66,7 @@ async function pickUp(
   contexts: Map<string, string>,
   botLogin: string,
 ): Promise<void> {
-  let next: "done" | "waiting_for_ci" = "done";
+  let next: ReleaseTo = "done";
 
   try {
     const stale = await staleReason(repo, work.issueNumber);
@@ -90,7 +91,12 @@ async function pickUp(
       durationMs: outcome.durationMs,
     });
 
-    if (outcome.lane !== "take") return;
+    if (outcome.lane === "leave") return;
+
+    if (outcome.lane === "need-clarify") {
+      next = await runNeedClarify(repo, work, outcome, botLogin);
+      return;
+    }
 
     next = await runWork(config, paths, repo, work, context, botLogin);
   } catch (error) {
@@ -98,6 +104,40 @@ async function pickUp(
   } finally {
     releaseSlot(works, work, next);
   }
+}
+
+/** Posts a Clarification request or, at the round cap, a Too-big reminder; returns where the slot goes. */
+async function runNeedClarify(
+  repo: CodeRepo,
+  work: Work,
+  outcome: TriageOutcome,
+  botLogin: string,
+): Promise<ReleaseTo> {
+  const detail = await loadIssueDetail(repo.upstream, work.issueNumber);
+
+  if (work.clarificationRounds >= MAX_CLARIFICATION_ROUNDS) {
+    await postTooBigReminder(repo, work.issueNumber, botLogin, detail.author, outcome.reason);
+    return "done";
+  }
+
+  const comments = await listIssueComments(repo.upstream, work.issueNumber).catch((error: unknown) => {
+    log.warn("could not list comments for handled Clarifications", {
+      number: work.issueNumber,
+      error: (error as Error).message.slice(0, 200),
+    });
+    return [];
+  });
+
+  await postClarificationRequest(repo, work.issueNumber, botLogin, detail.author, outcome.questions ?? []);
+  work.addHandledClarifications(
+    comments.filter((comment) => comment.author === detail.author).map((comment) => comment.id),
+  );
+  log.info("clarification requested", {
+    repo: repo.upstream,
+    number: work.issueNumber,
+    round: work.clarificationRounds,
+  });
+  return "need_clarify";
 }
 
 /** Runs one claimed work and reports where its slot goes. */

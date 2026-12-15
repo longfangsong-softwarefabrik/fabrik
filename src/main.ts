@@ -9,6 +9,7 @@ import { parseArgs, runCli, type Args } from "./cli.ts";
 import { pollCodeRepo } from "./app/poll-code-repo.ts";
 import { prTick } from "./app/pr-tick.ts";
 import { dequeueTick } from "./app/pick-up-work.ts";
+import { needClarifyTick } from "./app/need-clarify-tick.ts";
 import { recoverInterrupted } from "./app/recover.ts";
 import { type CodeRepo } from "./model/code-repo.ts";
 import { configureGh, ghJson } from "./infra/gh.ts";
@@ -84,6 +85,7 @@ async function main(): Promise<void> {
           log.error("polling failed for repo", { repo: repo.upstream, error: (error as Error).message });
         }
       }
+      await needClarifyTick(works, codeRepos);
       await dequeueTick(config, paths, works, codeRepos, botLogin, inFlight);
       await prTick(config, paths, works, codeRepos, botLogin, inFlight);
       await sleep(config.pollIntervalMs, abort.signal);

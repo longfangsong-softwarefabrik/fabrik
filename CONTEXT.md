@@ -20,6 +20,22 @@ _Avoid_: backlog、pool
 Factory 对某条 issue 的全部记录与状态；一条 issue 至多一条 Work。
 _Avoid_: task、job、attempt、issue（那是 GitHub 上的东西）
 
+**need-clarify**:
+Triage 没有立即排除、但需要 issue 作者进一步澄清才可能变得可做的 Work。
+_Avoid_: ask、pending-question
+
+**Clarification**:
+issue 作者在 issue 下给出的补充或回答,让 **need-clarify** 的 Work 可能变得可做。
+_Avoid_: reply、response
+
+**Clarification request**:
+Factory 在 issue 下向作者提出的大方向问题,每条附建议默认答案;只问大方向,不问实现细节,至多三轮。
+_Avoid_: question、comment、ask
+
+**Too-big reminder**:
+澄清触底后 Factory 留下的提醒：这个 issue 可能太大或太含糊，Fabrik 暂时做不了。
+_Avoid_: warning、give-up note
+
 **CodeRepo**:
 Factory 被允许动手的仓库。
 _Avoid_: repo, project, Repository
@@ -54,3 +70,4 @@ _Avoid_: status、snapshot（那是实现词汇）
 - 一个 **CodeRepo** 至多有一个 **Fork**，且二者一一对应
 - 每个 PR 从 **Fork** 上的分支出发，回到该 CodeRepo 的 **Base**
 - 一条 **PrSituation** 只描述一条 **Work** 自有 PR 的外部现实；对它的处置不属于它
+- 一条 **Work** 处于 **need-clarify** 时，Factory 至多留下三条 **Clarification request**；作者以 **Clarification** 回应；澄清触底仍不清楚时留下一条 **Too-big reminder** 并转入 done

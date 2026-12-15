@@ -18,6 +18,24 @@ const MIGRATIONS = [
     primary key (upstream, issue_number)
   );
   `,
+  `
+  create table works_v2 (
+    upstream          text not null references code_repos(upstream) on delete cascade,
+    issue_number      integer not null,
+    state             text not null check (state in ('queued', 'editing_pr', 'waiting_for_ci', 'waiting_for_review', 'need_clarify', 'done')),
+    pr_number         integer,
+    handled           text,
+    clarification_rounds    integer not null default 0,
+    handled_clarifications  text,
+    primary key (upstream, issue_number)
+  );
+
+  insert into works_v2 (upstream, issue_number, state, pr_number, handled)
+    select upstream, issue_number, state, pr_number, handled from works;
+
+  drop table works;
+  alter table works_v2 rename to works;
+  `,
 ];
 
 export function openDb(file: string): DatabaseSync {

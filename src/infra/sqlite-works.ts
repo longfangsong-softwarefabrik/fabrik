@@ -7,9 +7,11 @@ type Row = {
   state: string;
   pr_number: number | null;
   handled: string | null;
+  clarification_rounds: number;
+  handled_clarifications: string | null;
 };
 
-const COLUMNS = "upstream, issue_number, state, pr_number, handled";
+const COLUMNS = "upstream, issue_number, state, pr_number, handled, clarification_rounds, handled_clarifications";
 
 function toWork(row: Row): Work {
   return new Work(
@@ -18,6 +20,8 @@ function toWork(row: Row): Work {
     row.state as State,
     row.pr_number ?? undefined,
     row.handled === null ? [] : (JSON.parse(row.handled) as number[]),
+    row.clarification_rounds,
+    row.handled_clarifications === null ? [] : (JSON.parse(row.handled_clarifications) as number[]),
   );
 }
 
@@ -43,12 +47,14 @@ export class WorkRepository {
   save(work: Work): void {
     this.db
       .prepare(
-        "update works set state = ?, pr_number = ?, handled = ? where upstream = ? and issue_number = ?",
+        "update works set state = ?, pr_number = ?, handled = ?, clarification_rounds = ?, handled_clarifications = ? where upstream = ? and issue_number = ?",
       )
       .run(
         work.state,
         work.pr ?? null,
         work.handledFeedbackIds.length === 0 ? null : JSON.stringify(work.handledFeedbackIds),
+        work.clarificationRounds,
+        work.handledClarificationIds.length === 0 ? null : JSON.stringify(work.handledClarificationIds),
         work.upstream,
         work.issueNumber,
       );

@@ -4,7 +4,7 @@ import type { WorkRepository } from "../infra/sqlite-works.ts";
 import { transition } from "./transition.ts";
 
 /** The only states a slot holder may be released into: not `editing_pr` (it still holds one) and not `queued` (requeuing is another road). */
-export type ReleaseTo = "done" | "waiting_for_ci" | "waiting_for_review";
+export type ReleaseTo = "done" | "waiting_for_ci" | "waiting_for_review" | "need_clarify";
 
 /**
  * Slots: how many works may run at once, and nothing else — not staleness, not

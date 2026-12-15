@@ -9,32 +9,46 @@ import { logger } from "../infra/log.ts";
 
 const log = logger("triage");
 
-export type Lane = "take" | "leave";
+export type Lane = "take" | "need-clarify" | "leave";
+
+export type ClarificationQuestion = { question: string; suggestion: string };
 
 export type TriageOutcome = {
   lane: Lane;
   reason: string;
+  questions?: ClarificationQuestion[];
   durationMs: number;
   fallback?: "unparseable" | "timeout" | "pi-error";
 };
 
 const MAX_CONTEXT_CHARS = 4000;
+const MAX_CLARIFICATION_QUESTIONS = 3;
 
 const SYSTEM = `You triage GitHub issues for an autonomous coding agent.
 Read the issue and decide exactly one lane.
 
-take  - the agent can plausibly produce a correct pull request without asking anyone anything.
-leave - anything else: ambiguous requirements, needs a decision, needs discussion, too large,
-        needs hardware/manual verification, or already looks handled.
+take         - the big direction (what to do, scope, acceptance) is clear enough that the agent can produce
+               a correct pull request. Implementation details (tool/dependency choice, file structure,
+               naming, specific code) are for the agent to decide; do not require them to be specified.
+need-clarify - not ruled out, but a piece of information only the issue author can give is missing, and
+               once given the work could be taken. Ask only about the big direction; never ask the author
+               to confirm implementation details.
+leave        - anything else: too large, needs a design discussion, question-style issues, needs hardware
+               or manual verification, already looks handled, or clearly not doable.
 
 Rules:
+- Prefer take over need-clarify when a reasonable default lets the agent proceed.
+- Choose need-clarify only when the missing information only a human can give and would make the work doable.
 - When unsure, choose leave.
-- "question" style issues that expect an answer rather than code changes are leave.
-- Judge two separate axes: how hard it is, and how completely it is specified.
+- Judge two separate axes: how hard it is, and how completely its big direction is specified.
 - Never invent facts about the repository.
+- Write the reason, and every question and suggestion, in the same language as the issue.
+- For need-clarify, ask at most ${MAX_CLARIFICATION_QUESTIONS} questions; each must have a suggested default answer.
 
 Answer with one JSON object and nothing else:
-{"lane":"take","reason":"one short sentence"} or {"lane":"leave","reason":"one short sentence"}`;
+{"lane":"take","reason":"one short sentence"}
+{"lane":"leave","reason":"one short sentence"}
+{"lane":"need-clarify","reason":"one short sentence","questions":[{"question":"...","suggestion":"..."}]}`;
 
 function truncate(text: string, max: number): string {
   const trimmed = text.trim();
@@ -97,7 +111,21 @@ function extractText(events: string): string {
   return last;
 }
 
-function parseOutcome(text: string): { lane: Lane; reason: string } | undefined {
+function parseQuestions(value: unknown): ClarificationQuestion[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const questions = value
+    .map((item): ClarificationQuestion | undefined => {
+      const candidate = item as { question?: unknown; suggestion?: unknown };
+      if (typeof candidate.question !== "string" || candidate.question.trim() === "") return undefined;
+      if (typeof candidate.suggestion !== "string" || candidate.suggestion.trim() === "") return undefined;
+      return { question: candidate.question.trim(), suggestion: candidate.suggestion.trim() };
+    })
+    .filter((item): item is ClarificationQuestion => item !== undefined)
+    .slice(0, MAX_CLARIFICATION_QUESTIONS);
+  return questions.length === 0 ? undefined : questions;
+}
+
+function parseOutcome(text: string): { lane: Lane; reason: string; questions?: ClarificationQuestion[] } | undefined {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start === -1 || end <= start) return undefined;
@@ -107,9 +135,14 @@ function parseOutcome(text: string): { lane: Lane; reason: string } | undefined 
   } catch {
     return undefined;
   }
-  const candidate = parsed as { lane?: unknown; reason?: unknown };
-  if (candidate.lane !== "take" && candidate.lane !== "leave") return undefined;
+  const candidate = parsed as { lane?: unknown; reason?: unknown; questions?: unknown };
+  if (candidate.lane !== "take" && candidate.lane !== "leave" && candidate.lane !== "need-clarify") return undefined;
   const reason = typeof candidate.reason === "string" && candidate.reason.trim() !== "" ? candidate.reason.trim() : "(no reason)";
+  if (candidate.lane === "need-clarify") {
+    const questions = parseQuestions(candidate.questions);
+    if (questions === undefined) return undefined;
+    return { lane: candidate.lane, reason, questions };
+  }
   return { lane: candidate.lane, reason };
 }
 

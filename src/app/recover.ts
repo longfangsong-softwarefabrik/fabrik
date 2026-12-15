@@ -1,7 +1,6 @@
 // 启动时恢复被中断的 Work：重启后没有进行中的进程，遗留状态必须收敛。
-import { gh } from "../infra/gh.ts";
+import { commentOnIssue } from "../infra/issues.ts";
 import { logger } from "../infra/log.ts";
-import { type CodeRepo } from "../model/code-repo.ts";
 import { CodeRepoRepository } from "../infra/sqlite-code-repos.ts";
 import { WorkRepository as Works } from "../infra/sqlite-works.ts";
 import { transition } from "./transition.ts";
@@ -20,16 +19,12 @@ export async function recoverInterrupted(works: Works, codeRepos: CodeRepoReposi
     const repo = codeRepos.get(work.upstream);
     transition(works, work, "done");
     if (repo !== undefined) {
-      await commentOnIssue(repo, work.issueNumber, "Interrupted by a restart; dropping this attempt.");
+      try {
+        await commentOnIssue(repo.upstream, work.issueNumber, "Interrupted by a restart; dropping this attempt.");
+      } catch (error) {
+        log.warn("issue comment failed", { number: work.issueNumber, error: (error as Error).message.slice(0, 160) });
+      }
     }
     log.warn("interrupted work abandoned", { number: work.issueNumber, repo: work.upstream });
-  }
-}
-
-async function commentOnIssue(repo: CodeRepo, number: number, body: string): Promise<void> {
-  try {
-    await gh(["api", "-X", "POST", `repos/${repo.upstream}/issues/${number}/comments`, `-f`, `body=${body}`]);
-  } catch (error) {
-    log.warn("issue comment failed", { number, error: (error as Error).message.slice(0, 160) });
   }
 }
