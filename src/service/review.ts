@@ -1,45 +1,86 @@
 import type { CodeRepo } from "../model/code-repo.ts";
 import { scopedPath } from "../model/code-repo.ts";
 import type { Feedback } from "../model/feedback.ts";
+import { renderIssue, type IssueDetail } from "../model/issue.ts";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { extractJson, runAgent } from "../infra/agent.ts";
+import { clearSession, sessionAvailable, sessionRef } from "../infra/session.ts";
 import type { Paths } from "../config.ts";
-import { gh, ghJson } from "../infra/gh.ts";
+import { gh } from "../infra/gh.ts";
 import type { Worktree } from "../infra/workspace.ts";
 import { logger } from "../infra/log.ts";
 
 const log = logger("review");
 
-const SYSTEM = `You are responding to review feedback on a pull request you opened. Work only inside the current directory.
-
-Rules:
+const RULES = `Rules:
 - Address every point that asks for a code change; make the change, do not just describe it.
 - Commit with a message referencing what you changed. Never push, never force-push, never rebase.
-- For each point write one short reply. Use the literal token {{commit}} wherever you refer to your fix commit.
+- For each point write one short reply. Use the literal token {{commit}} wherever you refer to your fix commit.`;
 
-When you finish, write JSON to the path below:
+const RESULT_SPEC = `When you finish, write JSON to the path below:
 {"status":"done","summary":"what you changed","replies":[{"id":<comment id>,"body":"reply text"}]}
 or
 {"status":"stuck","summary":"what you tried","stuckReason":"what blocked you","replies":[]}`;
 
-function buildPrompt(repo: CodeRepo, pr: number, feedback: Feedback[], resultPath: string): string {
-  const rendered = feedback
+const SYSTEM = `You are responding to review feedback on a pull request you opened. Work only inside the current directory.
+
+${RULES}
+
+${RESULT_SPEC}`;
+
+function renderFeedback(feedback: Feedback[]): string {
+  return feedback
     .map((item, index) => {
       const where = item.kind === "review" ? `review, ${item.reviewState ?? "?"}` : item.kind;
       return `--- feedback ${index + 1} (${where}) id=${item.id}\n${item.body.trim() || "(no text)"}`;
     })
     .join("\n\n");
+}
 
+/** Degraded round: the Session is unavailable, so the prompt carries the full picture. */
+function buildFullPrompt(
+  repo: CodeRepo,
+  number: number,
+  pr: number,
+  detail: IssueDetail,
+  feedback: Feedback[],
+  worktree: Worktree,
+  resultPath: string,
+): string {
   return [
     SYSTEM,
     "",
     `CodeRepo: ${repo.upstream}`,
     `Pull request: #${pr}`,
+    `Branch: ${worktree.branch} (base ${worktree.base})`,
+    `Result file: ${resultPath}`,
+    "",
+    "## Issue",
+    renderIssue(number, detail),
+    "",
+    "## New feedback",
+    renderFeedback(feedback),
+  ].join("\n");
+}
+
+/** Incremental round: the Session already holds the issue, prior turns and earlier feedback. */
+function buildIncrementalPrompt(
+  repo: CodeRepo,
+  pr: number,
+  feedback: Feedback[],
+  resultPath: string,
+): string {
+  return [
+    `Respond to the new feedback on pull request #${pr} in ${repo.upstream}.`,
     `Result file: ${resultPath}`,
     "",
     "## New feedback",
-    rendered,
+    renderFeedback(feedback),
+    "",
+    RULES,
+    "",
+    RESULT_SPEC,
   ].join("\n");
 }
 
@@ -49,7 +90,9 @@ export async function runReview(
   paths: Paths,
   executeTimeoutMs: number,
   repo: CodeRepo,
+  number: number,
   pr: number,
+  detail: IssueDetail,
   feedback: Feedback[],
   worktree: Worktree,
 ): Promise<ReviewOutcome> {
@@ -58,9 +101,16 @@ export async function runReview(
   const logFile = scopedPath(paths.logs, repo.upstream, `review-${pr}.jsonl`);
   mkdirSync(path.dirname(logFile), { recursive: true });
 
+  const session = sessionRef(paths, repo.upstream, number);
+  const continuing = sessionAvailable(session, worktree.dir);
+  if (!continuing) clearSession(session);
+  const prompt = continuing
+    ? buildIncrementalPrompt(repo, pr, feedback, resultPath)
+    : buildFullPrompt(repo, number, pr, detail, feedback, worktree, resultPath);
+  log.info("reviewing", { pr, session: continuing });
+
   try {
-    const run = await runAgent(buildPrompt(repo, pr, feedback, resultPath), worktree.dir, logFile, executeTimeoutMs);
-    void run;
+    await runAgent(prompt, worktree.dir, logFile, executeTimeoutMs, session);
   } catch (error) {
     log.warn("review run failed", { pr, error: (error as Error).message });
     return { status: "stuck", summary: "", replies: [] };

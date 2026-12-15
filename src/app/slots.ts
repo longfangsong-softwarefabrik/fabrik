@@ -1,4 +1,4 @@
-import type { Config } from "../config.ts";
+import type { Config, Paths } from "../config.ts";
 import type { State as WorkState, Work } from "../model/work.ts";
 import type { WorkRepository } from "../infra/sqlite-works.ts";
 import { transition } from "./transition.ts";
@@ -23,14 +23,14 @@ const CLAIMABLE: ReadonlySet<WorkState> = new Set(["queued", "waiting_for_ci", "
  * Claims a slot: on success the work becomes `editing_pr` and is persisted,
  * on capacity it changes nothing. Throws when the work was not claimable at all.
  */
-export function claimSlot(limits: Pick<Config, "maxGlobal" | "maxPerRepo">, workRepository: WorkRepository, work: Work): boolean {
+export function claimSlot(paths: Paths, limits: Pick<Config, "maxGlobal" | "maxPerRepo">, workRepository: WorkRepository, work: Work): boolean {
   if (!CLAIMABLE.has(work.state)) throw new Error(`cannot claim a slot for a work in state ${work.state}`);
 
   const running = workRepository.byState("editing_pr");
   if (running.length >= limits.maxGlobal) return false;
   if (running.filter((other) => other.upstream === work.upstream).length >= limits.maxPerRepo) return false;
 
-  transition(workRepository, work, "editing_pr");
+  transition(paths, workRepository, work, "editing_pr");
   return true;
 }
 
@@ -38,12 +38,12 @@ export function claimSlot(limits: Pick<Config, "maxGlobal" | "maxPerRepo">, work
  * Claims slots down the queue until capacity runs out and returns what it got.
  * FIFO inside a repo; rotation between repos comes from `maxPerRepo`.
  */
-export function claimNext(limits: Pick<Config, "maxGlobal" | "maxPerRepo">, workRepository: WorkRepository): Work[] {
+export function claimNext(paths: Paths, limits: Pick<Config, "maxGlobal" | "maxPerRepo">, workRepository: WorkRepository): Work[] {
   const claimed: Work[] = [];
 
   for (const work of workRepository.queued()) {
     if (claimed.length >= limits.maxGlobal) break;
-    if (!claimSlot(limits, workRepository, work)) continue;
+    if (!claimSlot(paths, limits, workRepository, work)) continue;
     claimed.push(work);
   }
 
@@ -54,8 +54,8 @@ export function claimNext(limits: Pick<Config, "maxGlobal" | "maxPerRepo">, work
  * Releases a held slot: the work must be holding one, and lands in `next`.
  * Releasing a work that holds nothing throws, which is the double-release assertion.
  */
-export function releaseSlot(workRepository: WorkRepository, work: Work, next: ReleaseTo): void {
+export function releaseSlot(paths: Paths, workRepository: WorkRepository, work: Work, next: ReleaseTo): void {
   if (work.state !== "editing_pr") throw new Error(`the work holds no slot (state ${work.state})`);
 
-  transition(workRepository, work, next);
+  transition(paths, workRepository, work, next);
 }

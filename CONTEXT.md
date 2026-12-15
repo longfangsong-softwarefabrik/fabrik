@@ -61,6 +61,10 @@ _Avoid_: status、snapshot（那是实现词汇）
 **Result**:
 执行体每次开工留下的自述（改了什么），只进 PR body，不参与成败判定。
 
+**Session**:
+一条 Work 的执行体在历次轮次中延续的完整对话上下文，含工具交互与产出；随 Work 终结而不保留。
+_Avoid_: 记忆、history（那是实现词汇）
+
 ## Relationships
 
 - 一条 **Work** 属于一个 CodeRepo，坐标是 (upstream, issue number)
@@ -70,4 +74,5 @@ _Avoid_: status、snapshot（那是实现词汇）
 - 一个 **CodeRepo** 至多有一个 **Fork**，且二者一一对应
 - 每个 PR 从 **Fork** 上的分支出发，回到该 CodeRepo 的 **Base**
 - 一条 **PrSituation** 只描述一条 **Work** 自有 PR 的外部现实；对它的处置不属于它
+- 一条 **Session** 只属于一条 **Work**，覆盖该 Work 的全部执行体轮次；Triage 不属于任何 Session
 - 一条 **Work** 处于 **need-clarify** 时，Factory 至多留下三条 **Clarification request**；作者以 **Clarification** 回应；澄清触底仍不清楚时留下一条 **Too-big reminder** 并转入 done

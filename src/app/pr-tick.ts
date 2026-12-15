@@ -58,7 +58,7 @@ export async function prTick(
       await applyTransition(paths, works, work, repo, step.to as ReleaseTo);
     } else {
       // Via-agent move: claim a slot, run the job, release into `to`.
-      if (!claimSlot(config, works, work)) {
+      if (!claimSlot(paths, config, works, work)) {
         log.info("no free slot", { pr: work.pr, via: step.via.type });
         continue;
       }
@@ -79,20 +79,20 @@ async function applyTransition(
   const pr = work.pr;
 
   if (to === "done") {
-    transition(works, work, "done");
+    transition(paths, works, work, "done");
     await deleteBranch(scopedPath(paths.work, work.upstream, String(work.issueNumber)), branchName(work.issueNumber));
     log.info("work done, branch deleted", { pr, repo: repo.upstream });
     return;
   }
 
   if (to === "waiting_for_review") {
-    transition(works, work, "waiting_for_review");
+    transition(paths, works, work, "waiting_for_review");
     log.info("handed over to review", { pr });
     return;
   }
 
   // waiting_for_ci (shouldn't normally be reached from prTick, but handle it)
-  transition(works, work, "waiting_for_ci");
+  transition(paths, works, work, "waiting_for_ci");
 }
 
 /** Runs a via-agent job (repair or answerFeedback), then releases the slot into `to`. */
@@ -108,7 +108,7 @@ async function runViaJob(
 ): Promise<void> {
   const pr = work.pr;
   if (pr === undefined) {
-    releaseSlot(works, work, "done");
+    releaseSlot(paths, works, work, "done");
     return;
   }
 
@@ -125,7 +125,7 @@ async function runViaJob(
     // On failure, fall back to the destination the step intended.
     next = to;
   } finally {
-    if (work.state === "editing_pr") releaseSlot(works, work, next);
+    if (work.state === "editing_pr") releaseSlot(paths, works, work, next);
   }
 }
 
@@ -192,7 +192,8 @@ async function runAnswerFeedback(
     }
   }
 
-  const outcome = await runReview(paths, config.executeTimeoutMs, repo, pr, items, worktree);
+  const issue = await loadIssueDetail(repo.upstream, work.issueNumber);
+  const outcome = await runReview(paths, config.executeTimeoutMs, repo, work.issueNumber, pr, issue, items, worktree);
   log.info("review handled", { pr, status: outcome.status, replies: outcome.replies.length });
 
   // A failed pass must not consume the feedback.
