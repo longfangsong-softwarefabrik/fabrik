@@ -4,16 +4,17 @@ export type AgentRun = { stdout: string; text: string };
 
 const TOOLSET = "read,bash,edit,write";
 
-/** Runs the pi coding agent with tools (for execute/review jobs). */
+/** Runs the pi coding agent with tools (for execute/review jobs), continuing the Work's Session when given. */
 export function runAgent(
   prompt: string,
   cwd: string,
   logFile: string,
   timeoutMs: number,
+  sessionArgs: string[] = ["--no-session"],
   tools: string = TOOLSET,
 ): Promise<AgentRun> {
   return new Promise((resolve, reject) => {
-    runProcess("pi", ["-p", "--mode", "json", "--no-session", "--tools", tools, prompt], { cwd, timeoutMs, logFile })
+    runProcess("pi", ["-p", "--mode", "json", ...sessionArgs, "--tools", tools, prompt], { cwd, timeoutMs, logFile })
       .then(({ code, stdout, stderr }) => {
         if (code !== 0) {
           reject(new Error(`agent exited ${String(code)}: ${stderr.trim().slice(0, 500)}`));

@@ -46,10 +46,10 @@ export async function dequeueTick(
 ): Promise<void> {
   const contexts = new Map<string, string>();
 
-  for (const work of claimNext(config, works)) {
+  for (const work of claimNext(paths, config, works)) {
     const repo = codeRepos.get(work.upstream);
     if (repo === undefined) {
-      releaseSlot(works, work, "done");
+      releaseSlot(paths, works, work, "done");
       continue;
     }
 
@@ -102,7 +102,7 @@ async function pickUp(
   } catch (error) {
     log.error("dequeue failed", { number: work.issueNumber, error: (error as Error).message });
   } finally {
-    releaseSlot(works, work, next);
+    releaseSlot(paths, works, work, next);
   }
 }
 

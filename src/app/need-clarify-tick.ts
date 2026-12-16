@@ -1,3 +1,4 @@
+import type { Paths } from "../config.ts";
 import type { WorkRepository } from "../infra/sqlite-works.ts";
 import type { CodeRepoRepository } from "../infra/sqlite-code-repos.ts";
 import { listIssueComments, loadIssueAuthor } from "../infra/issues.ts";
@@ -14,20 +15,21 @@ const log = logger("need-clarify-tick");
  *     the next dequeue re-triages with the author's Clarification in the issue comments.
  */
 export async function needClarifyTick(
+  paths: Paths,
   works: WorkRepository,
   codeRepos: CodeRepoRepository,
 ): Promise<void> {
   for (const work of works.byState("need_clarify")) {
     const repo = codeRepos.get(work.upstream);
     if (repo === undefined) {
-      transition(works, work, "done");
+      transition(paths, works, work, "done");
       continue;
     }
 
     const stale = await staleReason(repo, work.issueNumber);
     if (stale !== undefined) {
       log.info("need_clarify dropped", { repo: repo.upstream, number: work.issueNumber, reason: stale });
-      transition(works, work, "done");
+      transition(paths, works, work, "done");
       continue;
     }
 
@@ -39,7 +41,7 @@ export async function needClarifyTick(
       );
       if (!hasClarification) continue;
 
-      transition(works, work, "queued");
+      transition(paths, works, work, "queued");
       log.info("clarification received, requeued", { repo: repo.upstream, number: work.issueNumber });
     } catch (error) {
       log.warn("clarify check failed", {

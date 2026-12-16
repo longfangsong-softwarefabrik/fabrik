@@ -6,6 +6,7 @@ export type Paths = {
   db: string;
   logs: string;
   work: string;
+  sessions: string;
 };
 
 export type Config = {
@@ -26,6 +27,7 @@ export function loadPaths(root: string): Paths {
     db: path.join(fabrik, "fabrik.db"),
     logs: path.join(fabrik, "logs"),
     work: path.join(fabrik, "work"),
+    sessions: path.join(fabrik, "sessions"),
   };
 }
 

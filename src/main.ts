@@ -27,7 +27,7 @@ async function main(): Promise<void> {
 
   const db = openDb(paths.db);
   if (args.command !== "run") {
-    runCli(args, db);
+    runCli(args, db, paths);
     return;
   }
 
@@ -67,7 +67,7 @@ async function main(): Promise<void> {
   }
   if (polled.length === 0) throw new Error("no usable repo after probing");
 
-  await recoverInterrupted(works, codeRepos);
+  await recoverInterrupted(paths, works, codeRepos);
 
   log.info("started", {
     repos: polled.map((repo) => repo.upstream),
@@ -85,7 +85,7 @@ async function main(): Promise<void> {
           log.error("polling failed for repo", { repo: repo.upstream, error: (error as Error).message });
         }
       }
-      await needClarifyTick(works, codeRepos);
+      await needClarifyTick(paths, works, codeRepos);
       await dequeueTick(config, paths, works, codeRepos, botLogin, inFlight);
       await prTick(config, paths, works, codeRepos, botLogin, inFlight);
       await sleep(config.pollIntervalMs, abort.signal);
