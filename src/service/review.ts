@@ -5,7 +5,7 @@ import { renderIssue, type IssueDetail } from "../model/issue.ts";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { extractJson, runAgent } from "../infra/agent.ts";
-import { clearSession, sessionAvailable, sessionRef } from "../infra/session.ts";
+import { clearSession, sessionArgs, sessionAvailable } from "../infra/session.ts";
 import type { Paths } from "../config.ts";
 import { gh } from "../infra/gh.ts";
 import type { Worktree } from "../infra/workspace.ts";
@@ -18,12 +18,12 @@ const RULES = `Rules:
 - Commit with a message referencing what you changed. Never push, never force-push, never rebase.
 - For each point write one short reply. Use the literal token {{commit}} wherever you refer to your fix commit.`;
 
-const RESULT_SPEC = `When you finish, write JSON to the path below:
+const RESULT_SPEC = `When you finish, write this round's result to the result JSON file as:
 {"status":"done","summary":"what you changed","replies":[{"id":<comment id>,"body":"reply text"}]}
 or
 {"status":"stuck","summary":"what you tried","stuckReason":"what blocked you","replies":[]}`;
 
-const SYSTEM = `You are responding to review feedback on a pull request you opened. Work only inside the current directory.
+const SYSTEM = `You are responding to review feedback on a pull request you opened.
 
 ${RULES}
 
@@ -64,16 +64,10 @@ function buildFullPrompt(
   ].join("\n");
 }
 
-/** Incremental round: the Session already holds the issue, prior turns and earlier feedback. */
-function buildIncrementalPrompt(
-  repo: CodeRepo,
-  pr: number,
-  feedback: Feedback[],
-  resultPath: string,
-): string {
+/** Incremental round: the Session already holds the issue, the pull request and earlier feedback. */
+function buildIncrementalPrompt(feedback: Feedback[]): string {
   return [
-    `Respond to the new feedback on pull request #${pr} in ${repo.upstream}.`,
-    `Result file: ${resultPath}`,
+    "Respond to the new feedback below.",
     "",
     "## New feedback",
     renderFeedback(feedback),
@@ -101,16 +95,15 @@ export async function runReview(
   const logFile = scopedPath(paths.logs, repo.upstream, `review-${pr}.jsonl`);
   mkdirSync(path.dirname(logFile), { recursive: true });
 
-  const session = sessionRef(paths, repo.upstream, number);
-  const continuing = sessionAvailable(session, worktree.dir);
-  if (!continuing) clearSession(session);
+  const continuing = sessionAvailable(paths, repo.upstream, number, worktree.dir);
+  if (!continuing) clearSession(paths, repo.upstream, number);
   const prompt = continuing
-    ? buildIncrementalPrompt(repo, pr, feedback, resultPath)
+    ? buildIncrementalPrompt(feedback)
     : buildFullPrompt(repo, number, pr, detail, feedback, worktree, resultPath);
   log.info("reviewing", { pr, session: continuing });
 
   try {
-    await runAgent(prompt, worktree.dir, logFile, executeTimeoutMs, session);
+    await runAgent(prompt, worktree.dir, logFile, executeTimeoutMs, sessionArgs(paths, repo.upstream, number));
   } catch (error) {
     log.warn("review run failed", { pr, error: (error as Error).message });
     return { status: "stuck", summary: "", replies: [] };

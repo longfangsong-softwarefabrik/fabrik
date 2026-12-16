@@ -1,7 +1,7 @@
 import type { State, Work } from "../model/work.ts";
 import type { WorkRepository } from "../infra/sqlite-works.ts";
 import type { Paths } from "../config.ts";
-import { clearSession, sessionRef } from "../infra/session.ts";
+import { clearSession } from "../infra/session.ts";
 
 /**
  * transition 与 save 必须成对出现：改了状态不落库，重启后就丢了。
@@ -11,5 +11,5 @@ import { clearSession, sessionRef } from "../infra/session.ts";
 export function transition(paths: Paths, works: WorkRepository, work: Work, next: State): void {
   work.transitionTo(next);
   works.save(work);
-  if (next === "done") clearSession(sessionRef(paths, work.upstream, work.issueNumber));
+  if (next === "done") clearSession(paths, work.upstream, work.issueNumber);
 }

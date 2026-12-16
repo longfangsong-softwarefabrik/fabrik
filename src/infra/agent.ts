@@ -1,5 +1,4 @@
 import { runProcess } from "./spawn.ts";
-import type { SessionRef } from "./session.ts";
 
 export type AgentRun = { stdout: string; text: string };
 
@@ -11,11 +10,9 @@ export function runAgent(
   cwd: string,
   logFile: string,
   timeoutMs: number,
-  session?: SessionRef,
+  sessionArgs: string[] = ["--no-session"],
   tools: string = TOOLSET,
 ): Promise<AgentRun> {
-  const sessionArgs =
-    session === undefined ? ["--no-session"] : ["--session-dir", session.dir, "--session-id", session.id];
   return new Promise((resolve, reject) => {
     runProcess("pi", ["-p", "--mode", "json", ...sessionArgs, "--tools", tools, prompt], { cwd, timeoutMs, logFile })
       .then(({ code, stdout, stderr }) => {

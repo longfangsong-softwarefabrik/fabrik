@@ -3,15 +3,18 @@ import path from "node:path";
 import type { Paths } from "../config.ts";
 import { scopedPath } from "../model/code-repo.ts";
 
-/** The Session of one Work: where pi keeps its conversation, and the session id inside it. */
-export type SessionRef = { dir: string; id: string };
-
 /** Deterministic storage location for the Session of one Work. */
-export function sessionRef(paths: Paths, upstream: string, issueNumber: number): SessionRef {
-  return {
-    dir: scopedPath(paths.sessions, upstream, String(issueNumber)),
-    id: `fabrik-issue-${issueNumber}`,
-  };
+function sessionDir(paths: Paths, upstream: string, issueNumber: number): string {
+  return scopedPath(paths.sessions, upstream, String(issueNumber));
+}
+
+function sessionId(issueNumber: number): string {
+  return `fabrik-issue-${issueNumber}`;
+}
+
+/** pi arguments that continue the Session of one Work (creating it when absent). */
+export function sessionArgs(paths: Paths, upstream: string, issueNumber: number): string[] {
+  return ["--session-dir", sessionDir(paths, upstream, issueNumber), "--session-id", sessionId(issueNumber)];
 }
 
 /**
@@ -19,10 +22,11 @@ export function sessionRef(paths: Paths, upstream: string, issueNumber: number):
  * created in this worktree. Anything else (missing, unreadable, wrong header, wrong cwd)
  * means it is unavailable and the next round degrades to a fresh one.
  */
-export function sessionAvailable(ref: SessionRef, cwd: string): boolean {
+export function sessionAvailable(paths: Paths, upstream: string, issueNumber: number, cwd: string): boolean {
+  const dir = sessionDir(paths, upstream, issueNumber);
   let files: string[];
   try {
-    files = readdirSync(ref.dir).filter((file) => file.endsWith(".jsonl"));
+    files = readdirSync(dir).filter((file) => file.endsWith(".jsonl"));
   } catch {
     return false;
   }
@@ -30,9 +34,9 @@ export function sessionAvailable(ref: SessionRef, cwd: string): boolean {
   const resolvedCwd = path.resolve(cwd);
   for (const file of files) {
     try {
-      const firstLine = readFileSync(path.join(ref.dir, file), "utf8").split("\n", 1)[0] ?? "";
+      const firstLine = readFileSync(path.join(dir, file), "utf8").split("\n", 1)[0] ?? "";
       const header = JSON.parse(firstLine) as { type?: unknown; id?: unknown; cwd?: unknown };
-      if (header.type !== "session" || header.id !== ref.id) continue;
+      if (header.type !== "session" || header.id !== sessionId(issueNumber)) continue;
       if (typeof header.cwd !== "string" || path.resolve(header.cwd) !== resolvedCwd) continue;
       return true;
     } catch {
@@ -43,6 +47,6 @@ export function sessionAvailable(ref: SessionRef, cwd: string): boolean {
 }
 
 /** Ends a Session: its storage is removed and not retained. */
-export function clearSession(ref: SessionRef): void {
-  rmSync(ref.dir, { recursive: true, force: true });
+export function clearSession(paths: Paths, upstream: string, issueNumber: number): void {
+  rmSync(sessionDir(paths, upstream, issueNumber), { recursive: true, force: true });
 }
